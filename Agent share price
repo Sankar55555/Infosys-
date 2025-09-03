@@ -1,0 +1,66 @@
+# Import required libraries
+import yfinance as yf                          # For fetching stock market data from Yahoo Finance
+from langchain_groq import ChatGroq            # To use Groq LLM (e.g., DeepSeek models) with LangChain
+from langchain.agents import initialize_agent, Tool   # For creating an AI agent and defining tools
+
+# ------------------ STEP 1: Initialize the Groq LLM ------------------
+llm = ChatGroq(
+    temperature=0,              # Controls randomness: 0 = deterministic answers
+    model="deepseek-r1-distill-llama-70b",     # The Groq model you want to use
+    groq_api_key=""   # Your personal Groq API key
+)
+
+# ------------------ STEP 2: Define Stock Tool ------------------
+def stock_tool(query: str) -> str:   # Function that accepts a stock symbol/name and returns its price
+    try:
+        # Try fetching data from NSE (National Stock Exchange of India) first → suffix ".NS"
+        ticker = yf.Ticker(query.upper() + ".NS")
+        data = ticker.history(period="1d")   # Get latest 1-day price history
+
+        # If NSE data is empty → try BSE (Bombay Stock Exchange) → suffix ".BO"
+        if data.empty:
+            ticker = yf.Ticker(query.upper() + ".BO")
+            data = ticker.history(period="1d")
+
+        # If still no data found on both exchanges → return error message
+        if data.empty:
+            return f"❌ Sorry, I couldn’t find stock data for {query} on NSE or BSE."
+
+        # Extract the latest available closing price from the data
+        current_price = data['Close'].iloc[-1]
+        # Return formatted response with rupee symbol
+        return f"✅ The current price of {query.upper()} (India) is ₹{current_price:.2f}."
+
+    except Exception as e:   # If anything goes wrong (network error, wrong input, etc.)
+        return f"⚠️ Error fetching stock: {str(e)}"
+
+# ------------------ STEP 3: Register Stock Tool ------------------
+tools = [
+    Tool(
+        name="India Stock Market",        # Tool name (agent uses this to decide when to call it)
+        func=stock_tool,                  # Function that will be executed
+        description="Fetches real-time stock price for Indian companies (NSE/BSE)" # Explanation of tool usage
+    )
+]
+
+# ------------------ STEP 4: Create Agent ------------------
+agent = initialize_agent(
+    tools=tools,                          # Give agent access to your stock tool
+    llm=llm,                              # The LLM (Groq model) that powers the agent
+    agent="zero-shot-react-description",  # Type of agent (decides tool usage based on query description)
+    verbose=True  ,                       # Shows detailed logs of reasoning and tool usage
+    handle_parsing_errors=True            # Prevents crashes if LLM outputs unexpected text
+
+)
+
+# ------------------ STEP 5: Run Interactive Loop ------------------
+while True:   # Infinite loop → keeps asking until user exits
+    query = input("\n🔎 Enter a stock name (or type 'EXIT' to QUIT ): ")   # Ask user for stock name
+    if query.lower() in ["EXIT", "QUIT", "BYE"]:   # If user wants to exit
+        print("👋 Exiting... Goodbye!")   # Exit message
+        break                             # Break out of loop → program ends
+
+    # Ask agent to find the stock price (agent will call the tool if needed)
+    response = agent.run(f"What is the stock price of {query}?")
+    # Print final answer to user
+    print("Assistant:", response)
